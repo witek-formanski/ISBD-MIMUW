@@ -65,6 +65,10 @@ powtarzaj do końca pliku:
 
 ## Reprezentacja w pamięci
 
-Batch przechowuje kolumny osobno w wektorach (`Vec<i64>`, `Vec<u8>` z wartościami 0/1 lub `Vec<String>`). Metody `cell` i `cell_named` dają dostęp do wartości wiersza. `concat_varchar` tworzy nową kolumnę z konkatenacji dwóch kolumn VARCHAR, wiersz po wierszu.
+Batch przechowuje kolumny osobno w wektorach: `Vec<i64>` dla INT64, `Vec<u8>` z wartościami 0/1 dla BOOLEAN i `VarcharColumn` dla VARCHAR.
+
+`VarcharColumn` trzyma wszystkie napisy kolumny w jednym ciągłym buforze znaków (`String`). Obok jest wektor indeksów (`Vec<usize>`) z początkami kolejnych napisów i dodatkowym indeksem końca ostatniego napisu. Napis z wiersza `i` to `data[offsets[i]..offsets[i + 1]]`. Kolumna z `n` napisami ma więc `n + 1` indeksów, a pierwszy z nich to 0. Odczyt dopisuje bajty kolejnych napisów do tego bufora, a na końcu raz sprawdza, czy cały bufor jest poprawnym UTF-8 i czy żaden indeks nie przecina znaku.
+
+Metody `cell` i `cell_named` dają dostęp do wartości wiersza. `concat_varchar` tworzy nową kolumnę z konkatenacji dwóch kolumn VARCHAR, wiersz po wierszu, dopisując wyniki od razu do bufora nowej kolumny.
 
 `FileReader::next_batch` czyta co najwyżej 1024 wiersze naraz. Program aktualizuje metryki po każdej partii, bez gromadzenia całej tabeli w pamięci. Średnia jest liczona z sumy `i128` (dla dokładności), a następnie przedstawiana jako `f64`.

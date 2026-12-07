@@ -3,6 +3,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use lz4_flex::block::{compress, decompress};
 
 use crate::batch::{BATCH_SIZE, Batch, Column, ColumnData, DataType, Field, validate_fields};
+use crate::varchar::VarcharColumn;
 
 const MAGIC: &[u8; 4] = b"ISBD";
 const VERSION: u16 = 1;
@@ -206,9 +207,9 @@ fn decode_boolean(input: &[u8], count: usize) -> io::Result<Vec<u8>> {
         .collect())
 }
 
-fn encode_varchar(values: &[String]) -> io::Result<Vec<u8>> {
-    let mut raw = Vec::new();
-    for value in values {
+fn encode_varchar(values: &VarcharColumn) -> io::Result<Vec<u8>> {
+    let mut raw = Vec::with_capacity(values.data().len() + values.len());
+    for value in values.iter() {
         write_varint(&mut raw, usize_to_u64(value.len())?)?;
         raw.extend_from_slice(value.as_bytes());
     }
@@ -219,7 +220,7 @@ fn encode_varchar(values: &[String]) -> io::Result<Vec<u8>> {
     Ok(payload)
 }
 
-fn decode_varchar(payload: &[u8], count: usize) -> io::Result<Vec<String>> {
+fn decode_varchar(payload: &[u8], count: usize) -> io::Result<VarcharColumn> {
     let mut cursor = 0;
     let raw_len = u64_to_usize(
         read_varint_u128(payload, &mut cursor)?
@@ -231,7 +232,9 @@ fn decode_varchar(payload: &[u8], count: usize) -> io::Result<Vec<String>> {
     if raw.len() != raw_len {
         return Err(invalid_data("invalid VARCHAR data length"));
     }
-    let mut values = Vec::with_capacity(count);
+    let mut data = Vec::with_capacity(raw.len());
+    let mut offsets = Vec::with_capacity(count + 1);
+    offsets.push(0);
     let mut cursor = 0;
     for _ in 0..count {
         let length = u64_to_usize(
@@ -243,16 +246,16 @@ fn decode_varchar(payload: &[u8], count: usize) -> io::Result<Vec<String>> {
             .checked_add(length)
             .filter(|&end| end <= raw.len())
             .ok_or_else(|| invalid_data("string exceeds VARCHAR block"))?;
-        values.push(
-            String::from_utf8(raw[cursor..end].to_vec())
-                .map_err(|_| invalid_data("string is not UTF-8"))?,
-        );
+        data.extend_from_slice(&raw[cursor..end]);
+        offsets.push(data.len());
         cursor = end;
     }
     if cursor != raw.len() {
         return Err(invalid_data("extra bytes in VARCHAR column"));
     }
-    Ok(values)
+    // Checking the whole buffer at once is enough, from_parts catches offsets inside a character.
+    let data = String::from_utf8(data).map_err(|_| invalid_data("string is not UTF-8"))?;
+    VarcharColumn::from_parts(data, offsets).map_err(|_| invalid_data("string is not UTF-8"))
 }
 
 fn write_varint<W: Write>(writer: &mut W, value: u64) -> io::Result<()> {
@@ -348,5 +351,34 @@ mod tests {
         assert_eq!(encode_boolean(&bits), [0x8d, 0x01]);
         assert_eq!(decode_boolean(&[0x8d, 0x01], 9).unwrap(), bits);
         assert!(decode_boolean(&[0x8d, 0x81], 9).is_err());
+    }
+
+    fn varchar_payload(raw: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        write_varint(&mut payload, raw.len() as u64).unwrap();
+        payload.extend_from_slice(&compress(raw));
+        payload
+    }
+
+    #[test]
+    fn varchar_round_trip_into_one_buffer() {
+        let column: VarcharColumn = ["Zoë", "", "ab"].into_iter().collect();
+        let payload = encode_varchar(&column).unwrap();
+        assert_eq!(payload, varchar_payload(b"\x04Zo\xc3\xab\x00\x02ab"));
+        let decoded = decode_varchar(&payload, 3).unwrap();
+        assert_eq!(decoded, column);
+        assert_eq!(decoded.data(), "Zoëab");
+        assert_eq!(decoded.offsets(), [0, 4, 4, 6]);
+    }
+
+    #[test]
+    fn varchar_rejects_character_split_between_strings() {
+        // "ż" (C5 BC) split between two strings
+        let payload = varchar_payload(b"\x01\xc5\x01\xbc");
+        assert_eq!(
+            decode_varchar(&payload, 2).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        assert!(decode_varchar(&varchar_payload(b"\x01\xff"), 1).is_err());
     }
 }

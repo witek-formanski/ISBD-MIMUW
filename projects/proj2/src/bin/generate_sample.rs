@@ -29,18 +29,16 @@ fn run() -> io::Result<()> {
         Column::new(
             "name",
             ColumnData::Varchar(
-                vec!["Alice", "Bob", "Chloë", "", "Eve", "Zoë"]
+                ["Alice", "Bob", "Chloë", "", "Eve", "Zoë"]
                     .into_iter()
-                    .map(str::to_owned)
                     .collect(),
             ),
         ),
         Column::new(
             "city",
             ColumnData::Varchar(
-                vec!["London", "München", "Zürich", "Paris", "Boston", "Tokyo"]
+                ["London", "München", "Zürich", "Paris", "Boston", "Tokyo"]
                     .into_iter()
-                    .map(str::to_owned)
                     .collect(),
             ),
         ),

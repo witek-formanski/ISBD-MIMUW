@@ -2,7 +2,7 @@ use std::io::{Cursor, ErrorKind};
 
 use proj2::{
     BATCH_SIZE, Batch, CellRef, Column, ColumnData, DataType, Field, FileReader, FileWriter,
-    Metrics,
+    Metrics, VarcharColumn,
 };
 
 fn batch(start: usize, count: usize) -> Batch {
@@ -17,14 +17,14 @@ fn batch(start: usize, count: usize) -> Batch {
     let booleans = (start..start + count)
         .map(|index| (index % 3 == 0) as u8)
         .collect();
-    let first = (start..start + count)
+    let first: VarcharColumn = (start..start + count)
         .map(|index| match index % 3 {
             0 => String::new(),
-            1 => "naïve\0🙂".repeat(20),
+            1 => "naïve\0żółw".repeat(20),
             _ => format!("row-{index}"),
         })
         .collect();
-    let second = (start..start + count)
+    let second: VarcharColumn = (start..start + count)
         .map(|index| format!(" + {index}"))
         .collect();
     Batch::new(vec![
@@ -65,7 +65,7 @@ fn round_trip_multiple_batches_and_row_access() {
     );
     assert_eq!(
         original[0].cell_named("S1", 1),
-        Some(CellRef::Varchar(&"naïve\0🙂".repeat(20)))
+        Some(CellRef::Varchar(&"naïve\0żółw".repeat(20)))
     );
     assert_eq!(original[0].cell_named("S1", BATCH_SIZE), None);
 }
@@ -80,6 +80,16 @@ fn varchar_concatenation_creates_column() {
         Some(CellRef::Varchar("row-2 + 2"))
     );
     assert_eq!(data.schema().last().unwrap().data_type, DataType::Varchar);
+    let Some(Column {
+        data: ColumnData::Varchar(s3),
+        ..
+    }) = data.columns().last()
+    else {
+        panic!("S3 should be a VARCHAR column");
+    };
+    let long = "naïve\0żółw".repeat(20);
+    assert_eq!(s3.data(), format!(" + 0{long} + 1row-2 + 2"));
+    assert_eq!(s3.offsets(), [0, 4, 8 + long.len(), 17 + long.len()]);
 }
 
 #[test]
@@ -87,7 +97,10 @@ fn metrics_handle_extreme_integers_unicode_and_entropy_limits() {
     let data = Batch::new(vec![
         Column::new("n", ColumnData::Int64(vec![i64::MIN, i64::MAX])),
         Column::new("b", ColumnData::Boolean(vec![1, 1])),
-        Column::new("s", ColumnData::Varchar(vec!["Aé🙂".into(), "B\0".into()])),
+        Column::new(
+            "s",
+            ColumnData::Varchar(["Ażó", "B\0"].into_iter().collect()),
+        ),
     ])
     .unwrap();
     let mut metrics = Metrics::new(&data.schema());
