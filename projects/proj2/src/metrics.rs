@@ -62,16 +62,15 @@ impl Metrics {
                     })?;
                 }
                 (ColumnData::Varchar(values), State::AsciiCount(ascii_count)) => {
-                    for value in values {
-                        let count = value
-                            .as_bytes()
-                            .iter()
-                            .filter(|byte| byte.is_ascii())
-                            .count();
-                        *ascii_count = ascii_count.checked_add(count as u64).ok_or_else(|| {
-                            io::Error::new(ErrorKind::InvalidInput, "ASCII count overflow")
-                        })?;
-                    }
+                    let count = values
+                        .data()
+                        .as_bytes()
+                        .iter()
+                        .filter(|byte| byte.is_ascii())
+                        .count();
+                    *ascii_count = ascii_count.checked_add(count as u64).ok_or_else(|| {
+                        io::Error::new(ErrorKind::InvalidInput, "ASCII count overflow")
+                    })?;
                 }
                 _ => unreachable!("batch schema was validated above"),
             }

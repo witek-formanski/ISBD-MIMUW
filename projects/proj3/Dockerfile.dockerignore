@@ -1,0 +1,7 @@
+# BuildKit uses this for -f proj3/Dockerfile (context is projects/).
+*
+!proj2/Cargo.toml
+!proj2/src
+!proj3/Cargo.toml
+!proj3/Cargo.lock
+!proj3/src

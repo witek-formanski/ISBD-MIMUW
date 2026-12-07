@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::io::{self, ErrorKind};
 
+use crate::varchar::VarcharColumn;
+
 pub const BATCH_SIZE: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +22,7 @@ pub struct Field {
 pub enum ColumnData {
     Int64(Vec<i64>),
     Boolean(Vec<u8>),
-    Varchar(Vec<String>),
+    Varchar(VarcharColumn),
 }
 
 impl ColumnData {
@@ -123,7 +125,7 @@ impl Batch {
         match &self.columns.get(column_index)?.data {
             ColumnData::Int64(values) => Some(CellRef::Int64(values[row_index])),
             ColumnData::Boolean(values) => Some(CellRef::Boolean(values[row_index] == 1)),
-            ColumnData::Varchar(values) => Some(CellRef::Varchar(&values[row_index])),
+            ColumnData::Varchar(values) => values.get(row_index).map(CellRef::Varchar),
         }
     }
 
@@ -141,7 +143,7 @@ impl Batch {
         if self.columns.iter().any(|column| column.name == target) {
             return Err(invalid_input("target column already exists"));
         }
-        let get_strings = |name: &str| -> io::Result<&[String]> {
+        let get_strings = |name: &str| -> io::Result<&VarcharColumn> {
             match self.columns.iter().find(|column| column.name == name) {
                 Some(Column {
                     data: ColumnData::Varchar(values),
@@ -153,11 +155,13 @@ impl Batch {
         };
         let left_values = get_strings(left)?;
         let right_values = get_strings(right)?;
-        let values = left_values
-            .iter()
-            .zip(right_values)
-            .map(|(left, right)| format!("{left}{right}"))
-            .collect();
+        let mut values = VarcharColumn::with_capacity(
+            self.row_count,
+            left_values.data().len() + right_values.data().len(),
+        );
+        for (left, right) in left_values.iter().zip(right_values.iter()) {
+            values.push_concat(&[left, right]);
+        }
         self.columns
             .push(Column::new(target, ColumnData::Varchar(values)));
         Ok(())
